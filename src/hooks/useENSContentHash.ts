@@ -1,32 +1,26 @@
-import { namehash } from 'ethers/lib/utils'
-import { useMemo } from 'react'
-import { useSingleCallResult } from '../state/multicall/hooks'
-import { isZero } from 'functions'
-import { useENSRegistrarContract, useENSResolverContract } from './useContract'
+import { useAppKitNetwork } from '@reown/appkit/react'
+import { useQuery } from '@tanstack/react-query'
+import { PublicClient } from 'viem'
+import { mainnet } from 'viem/chains'
+import { usePublicClient } from 'wagmi'
+import resolveENSContentHash from '../utils/resolveENSContentHash'
 
 /**
  * Does a lookup for an ENS name to find its contenthash.
  */
 export default function useENSContentHash(ensName?: string | null): { loading: boolean; contenthash: string | null } {
-    const ensNodeArgument = useMemo(() => {
-        if (!ensName) return [undefined]
-        try {
-            return ensName ? [namehash(ensName)] : [undefined]
-        } catch (error) {
-            return [undefined]
-        }
-    }, [ensName])
-    const registrarContract = useENSRegistrarContract(false)
-    const resolverAddressResult = useSingleCallResult(registrarContract, 'resolver', ensNodeArgument)
-    const resolverAddress = resolverAddressResult.result?.[0]
-    const resolverContract = useENSResolverContract(
-        resolverAddress && isZero(resolverAddress) ? undefined : resolverAddress,
-        false
-    )
-    const contenthash = useSingleCallResult(resolverContract, 'contenthash', ensNodeArgument)
+    const { chainId } = useAppKitNetwork()
+    const onMainnet = chainId === mainnet.id
+    const client = usePublicClient({ chainId: mainnet.id }) as PublicClient | undefined
+    const { data, isLoading } = useQuery({
+        queryKey: ['ensContentHash', ensName],
+        queryFn: () => resolveENSContentHash(ensName as string, client as PublicClient),
+        enabled: !!ensName && !!client && onMainnet,
+        retry: false,
+    })
 
-    return {
-        contenthash: contenthash.result?.[0] ?? null,
-        loading: resolverAddressResult.loading || contenthash.loading,
-    }
+    // a disabled query still returns its cached data
+    if (!onMainnet) return { contenthash: null, loading: false }
+
+    return { contenthash: data ?? null, loading: isLoading }
 }

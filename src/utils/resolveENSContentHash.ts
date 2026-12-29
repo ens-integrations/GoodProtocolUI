@@ -1,67 +1,44 @@
-import { Provider } from '@ethersproject/abstract-provider'
-import { Contract } from '@ethersproject/contracts'
-import { namehash } from 'ethers/lib/utils'
+import {
+    decodeFunctionResult,
+    encodeFunctionData,
+    getChainContractAddress,
+    namehash,
+    parseAbi,
+    PublicClient,
+    toHex,
+} from 'viem'
+import { mainnet } from 'viem/chains'
+import { normalize, packetToBytes } from 'viem/ens'
 
-const REGISTRAR_ABI = [
-    {
-        constant: true,
-        inputs: [
-            {
-                name: 'node',
-                type: 'bytes32',
-            },
-        ],
-        name: 'resolver',
-        outputs: [
-            {
-                name: 'resolverAddress',
-                type: 'address',
-            },
-        ],
-        payable: false,
-        stateMutability: 'view',
-        type: 'function',
-    },
-]
-const REGISTRAR_ADDRESS = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e'
+const UNIVERSAL_RESOLVER_ABI = parseAbi([
+    'function resolveWithGateways(bytes name, bytes data, string[] gateways) view returns (bytes result, address resolver)',
+])
 
-const RESOLVER_ABI = [
-    {
-        constant: true,
-        inputs: [
-            {
-                internalType: 'bytes32',
-                name: 'node',
-                type: 'bytes32',
-            },
-        ],
-        name: 'contenthash',
-        outputs: [
-            {
-                internalType: 'bytes',
-                name: '',
-                type: 'bytes',
-            },
-        ],
-        payable: false,
-        stateMutability: 'view',
-        type: 'function',
-    },
-]
+const CONTENTHASH_ABI = parseAbi(['function contenthash(bytes32 node) view returns (bytes)'])
 
-// cache the resolver contracts since most of them are the public resolver
-function resolverContract(resolverAddress: string, provider: Provider): Contract {
-    return new Contract(resolverAddress, RESOLVER_ABI, provider)
-}
+// makes viem query the CCIP-Read gateways itself, same as its own ENS actions do
+const LOCAL_BATCH_GATEWAY = 'x-batch-gateway:true'
 
 /**
- * Fetches and decodes the result of an ENS contenthash lookup on mainnet to a URI
+ * Fetches the contenthash of an ENS name on mainnet through the ENS Universal Resolver.
+ * viem has no built-in action for the contenthash record.
  * @param ensName to resolve
- * @param provider provider to use to fetch the data
+ * @param client mainnet client to use to fetch the data
  */
-export default async function resolveENSContentHash(ensName: string, provider: Provider): Promise<string> {
-    const ensRegistrarContract = new Contract(REGISTRAR_ADDRESS, REGISTRAR_ABI, provider)
-    const hash = namehash(ensName)
-    const resolverAddress = await ensRegistrarContract.resolver(hash)
-    return resolverContract(resolverAddress, provider).contenthash(hash)
+export default async function resolveENSContentHash(ensName: string, client: PublicClient): Promise<string | null> {
+    const name = normalize(ensName)
+    const [result] = await client.readContract({
+        address: getChainContractAddress({ chain: mainnet, contract: 'ensUniversalResolver' }),
+        abi: UNIVERSAL_RESOLVER_ABI,
+        functionName: 'resolveWithGateways',
+        args: [
+            toHex(packetToBytes(name)),
+            encodeFunctionData({ abi: CONTENTHASH_ABI, args: [namehash(name)] }),
+            [LOCAL_BATCH_GATEWAY],
+        ],
+    })
+    if (result === '0x') return null
+
+    const contenthash = decodeFunctionResult({ abi: CONTENTHASH_ABI, data: result })
+    return contenthash === '0x' ? null : contenthash
 }
