@@ -10,13 +10,17 @@ import resolveENSContentHash from '../utils/resolveENSContentHash'
  */
 export default function useENSContentHash(ensName?: string | null): { loading: boolean; contenthash: string | null } {
     const { chainId } = useAppKitNetwork()
+    const onMainnet = chainId === mainnet.id
     const client = usePublicClient({ chainId: mainnet.id }) as PublicClient | undefined
     const { data, isLoading } = useQuery({
         queryKey: ['ensContentHash', ensName],
         queryFn: () => resolveENSContentHash(ensName as string, client as PublicClient),
-        enabled: !!ensName && !!client && chainId === mainnet.id,
+        enabled: !!ensName && !!client && onMainnet,
         retry: false,
     })
+
+    // a disabled query still returns its cached data
+    if (!onMainnet) return { contenthash: null, loading: false }
 
     return { contenthash: data ?? null, loading: isLoading }
 }
